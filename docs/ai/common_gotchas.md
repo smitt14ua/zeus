@@ -127,10 +127,12 @@ config:
 Arma 3 deletes its own PID file on clean exit. On crash, the file remains.
 `Manager.WaitGone` polls both `processExists(pid)` AND PID file absence.
 
-If a stale PID file exists from a previous crash, `Manager.List` will report that
-profile as "running" even though the process is dead.
-
-**Workaround:** Manual deletion of `~/.zeus/running/<name>.pid` clears the stale state.
+`Manager.List` treats a PID file as stale and deletes it when its process no
+longer exists, or when the process with that PID started more than a minute
+after the file was written (the PID was reused by an unrelated process, e.g.
+after a reboot; start times are checked on Windows and Linux only). `Manager.Kill`
+never signals the PID from a stale file: it deletes the file and returns
+`ErrNotRunning`. A process zeus may not inspect (another user's) counts as running.
 
 ---
 

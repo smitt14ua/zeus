@@ -1,11 +1,14 @@
 package process
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"testing"
+	"time"
 )
 
 func newManager(t *testing.T) Manager {
@@ -44,8 +47,10 @@ func TestManager_ListEmpty(t *testing.T) {
 func TestManager_List(t *testing.T) {
 	m := newManager(t)
 	dir := writeRunningDir(t, m)
-	writePIDFile(t, dir, "server1", 1234)
-	writePIDFile(t, dir, "server2", 5678)
+	self := os.Getpid()
+	child := startDummy(t).Process.Pid
+	writePIDFile(t, dir, "server1", self)
+	writePIDFile(t, dir, "server2", child)
 
 	entries, err := m.List()
 	if err != nil {
@@ -59,10 +64,10 @@ func TestManager_List(t *testing.T) {
 	for _, e := range entries {
 		byName[e.Name] = e.PID
 	}
-	if byName["server1"] != 1234 {
+	if byName["server1"] != self {
 		t.Errorf("server1 PID mismatch: got %d", byName["server1"])
 	}
-	if byName["server2"] != 5678 {
+	if byName["server2"] != child {
 		t.Errorf("server2 PID mismatch: got %d", byName["server2"])
 	}
 }
@@ -123,5 +128,110 @@ func TestManager_Kill_RejectsNonPositivePID(t *testing.T) {
 		if err := m.Kill("bad"); err == nil {
 			t.Fatalf("Kill should reject PID %d", pid)
 		}
+	}
+}
+
+// startDummy starts a long-running process that is killed when the test ends.
+func startDummy(t *testing.T) *exec.Cmd {
+	t.Helper()
+	cmd := exec.Command("ping", "-n", "30", "127.0.0.1")
+	if runtime.GOOS != "windows" {
+		cmd = exec.Command("sleep", "30")
+	}
+	if err := cmd.Start(); err != nil {
+		t.Fatalf("start dummy process: %v", err)
+	}
+	t.Cleanup(func() {
+		_ = cmd.Process.Kill()
+		_ = cmd.Wait()
+	})
+	return cmd
+}
+
+// deadPID returns the PID of a process that has already exited.
+func deadPID(t *testing.T) int {
+	t.Helper()
+	cmd := exec.Command("ping", "-n", "1", "127.0.0.1")
+	if runtime.GOOS != "windows" {
+		cmd = exec.Command("true")
+	}
+	if err := cmd.Run(); err != nil {
+		t.Fatalf("run short process: %v", err)
+	}
+	return cmd.Process.Pid
+}
+
+// A PID file left behind by a process that no longer exists (crash, power
+// loss) is removed and the profile is not reported as running.
+func TestManager_List_RemovesStalePIDFile(t *testing.T) {
+	m := newManager(t)
+	dir := writeRunningDir(t, m)
+	writePIDFile(t, dir, "live", os.Getpid())
+	writePIDFile(t, dir, "dead", deadPID(t))
+
+	entries, err := m.List()
+	if err != nil {
+		t.Fatalf("List: %v", err)
+	}
+	if len(entries) != 1 || entries[0].Name != "live" {
+		t.Errorf("entries = %v, want only live", entries)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "dead.pid")); !os.IsNotExist(err) {
+		t.Errorf("stale PID file still exists (stat err %v)", err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "live.pid")); err != nil {
+		t.Errorf("live PID file: %v", err)
+	}
+}
+
+// A PID file older than the process that now has its PID (the PID was reused,
+// e.g. after a reboot) is stale too.
+func TestManager_List_RemovesPIDFileOfReusedPID(t *testing.T) {
+	if _, ok := processStartTime(os.Getpid()); !ok {
+		t.Skip("process start time not available on this platform")
+	}
+	m := newManager(t)
+	dir := writeRunningDir(t, m)
+	writePIDFile(t, dir, "old", os.Getpid())
+	old := time.Now().Add(-time.Hour)
+	if err := os.Chtimes(filepath.Join(dir, "old.pid"), old, old); err != nil {
+		t.Fatal(err)
+	}
+
+	entries, err := m.List()
+	if err != nil {
+		t.Fatalf("List: %v", err)
+	}
+	if len(entries) != 0 {
+		t.Errorf("entries = %v, want none", entries)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "old.pid")); !os.IsNotExist(err) {
+		t.Errorf("stale PID file still exists (stat err %v)", err)
+	}
+}
+
+// Kill never signals the PID from a stale file: it removes the file and
+// reports ErrNotRunning.
+func TestManager_Kill_StalePIDFile(t *testing.T) {
+	m := newManager(t)
+	dir := writeRunningDir(t, m)
+	writePIDFile(t, dir, "dead", deadPID(t))
+
+	err := m.Kill("dead")
+	if !errors.Is(err, ErrNotRunning) {
+		t.Fatalf("Kill = %v, want ErrNotRunning", err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "dead.pid")); !os.IsNotExist(err) {
+		t.Errorf("stale PID file still exists (stat err %v)", err)
+	}
+}
+
+func TestProcessStartTime_Self(t *testing.T) {
+	start, ok := processStartTime(os.Getpid())
+	if !ok {
+		t.Skip("process start time not available on this platform")
+	}
+	if age := time.Since(start); age < 0 || age > time.Hour {
+		t.Errorf("own start time %s is %s ago", start, age)
 	}
 }

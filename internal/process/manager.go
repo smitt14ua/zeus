@@ -10,6 +10,29 @@ import (
 	"time"
 )
 
+// ErrNotRunning is returned by Kill when the profile's PID file is stale: the
+// process it names is gone. The stale file has been removed.
+var ErrNotRunning = errors.New("process is not running")
+
+// pidReuseSlack is how much later than its PID file's modification time a
+// process may have started and still be the process that wrote it. The server
+// writes the file after it starts, so a process that started clearly later is
+// an unrelated one that reused the PID (typically after a reboot). The slack
+// absorbs clock adjustments.
+const pidReuseSlack = time.Minute
+
+// pidFileAlive reports whether the process named by a PID file is still the
+// one that wrote it: it exists, and it did not start after the file was written.
+func pidFileAlive(pid int, written time.Time) bool {
+	if !processExists(pid) {
+		return false
+	}
+	if start, ok := processStartTime(pid); ok && start.After(written.Add(pidReuseSlack)) {
+		return false
+	}
+	return true
+}
+
 type Entry struct {
 	Name string
 	PID  int
@@ -31,6 +54,9 @@ func (m Manager) runningDir() (string, error) {
 	return filepath.Join(home, ".zeus", "running"), nil
 }
 
+// List returns the profiles that are running. A PID file whose process is
+// gone (the server crashed or the machine went down without it cleaning up) is
+// stale: List deletes it and leaves the profile out.
 func (m Manager) List() ([]Entry, error) {
 	dir, err := m.runningDir()
 	if err != nil {
@@ -49,7 +75,18 @@ func (m Manager) List() ([]Entry, error) {
 			continue
 		}
 		name := strings.TrimSuffix(e.Name(), ".pid")
-		data, err := os.ReadFile(filepath.Join(dir, e.Name()))
+		path := filepath.Join(dir, e.Name())
+		info, err := os.Stat(path)
+		if errors.Is(err, os.ErrNotExist) {
+			continue // removed meanwhile, e.g. the server exited
+		}
+		if err != nil {
+			return nil, err
+		}
+		data, err := os.ReadFile(path)
+		if errors.Is(err, os.ErrNotExist) {
+			continue
+		}
 		if err != nil {
 			return nil, err
 		}
@@ -59,6 +96,12 @@ func (m Manager) List() ([]Entry, error) {
 		}
 		if pid <= 0 {
 			return nil, fmt.Errorf("invalid PID %d in %s", pid, e.Name())
+		}
+		if !pidFileAlive(pid, info.ModTime()) {
+			if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
+				return nil, fmt.Errorf("removing stale PID file %s: %w", e.Name(), err)
+			}
+			continue
 		}
 		processes = append(processes, Entry{Name: name, PID: pid})
 	}
@@ -135,6 +178,10 @@ func (m Manager) Kill(name string) error {
 		return err
 	}
 	pidFile := filepath.Join(dir, name+".pid")
+	info, err := os.Stat(pidFile)
+	if err != nil {
+		return err
+	}
 	data, err := os.ReadFile(pidFile)
 	if err != nil {
 		return err
@@ -145,6 +192,13 @@ func (m Manager) Kill(name string) error {
 	}
 	if pid <= 0 {
 		return fmt.Errorf("invalid PID %d in %s.pid", pid, name)
+	}
+	if !pidFileAlive(pid, info.ModTime()) {
+		// Never kill a PID from a stale file: it may now belong to an unrelated process.
+		if err := os.Remove(pidFile); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
+		return fmt.Errorf("profile %q: PID %d: %w (removed stale PID file)", name, pid, ErrNotRunning)
 	}
 	proc, err := os.FindProcess(pid)
 	if err != nil {

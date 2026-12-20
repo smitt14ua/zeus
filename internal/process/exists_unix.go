@@ -2,8 +2,14 @@
 
 package process
 
-import "syscall"
+import (
+	"errors"
+	"syscall"
+)
 
+// processExists reports whether a process with pid is running. A process we
+// may not signal (EPERM: another user's) is reported as running.
 func processExists(pid int) bool {
-	return syscall.Kill(pid, 0) == nil
+	err := syscall.Kill(pid, 0)
+	return err == nil || errors.Is(err, syscall.EPERM)
 }

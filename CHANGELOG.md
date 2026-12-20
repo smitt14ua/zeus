@@ -20,6 +20,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Command output after a reconnect** — stream lines and the result of a command that outlives its connection are sent on the current connection instead of the closed one.
 - **Agent stops promptly on Ctrl+C / cancellation** instead of waiting for the next message from the panel.
 - The agent name is now URL-escaped in the connection URL.
+- **Stale PID files are cleaned up** — a `~/.zeus/running/<name>.pid` left behind when the server crashed or the machine went down made zeus report the profile as running (and refuse to start it) until the file was deleted by hand. zeus now deletes a PID file whose process no longer exists, or (on Windows and Linux) whose PID now belongs to a process started after the file was written. `profile stop` never kills the PID from such a file.
 
 ### Changed
 
