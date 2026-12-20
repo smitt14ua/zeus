@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.8.0] - 2026-12-21
+
 ### Added
 
 - **`zeus agent --token-file` and `ZEUS_TOKEN`** — the panel token can be read from a file or the environment instead of the command line, where it was visible to other users in the process list. `--token` keeps working; giving both `--token` and `--token-file` is an error.
@@ -280,7 +282,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - RCon defaults: deterministic MD5 password per profile name, port = gamePort − 1
 - TOML custom scalar types (`DataSize`, `DataTransferRate`, `Time`) accepting both integer and string forms
 
-[Unreleased]: https://github.com/smitt14ua/zeus/compare/v0.7.2...HEAD
+[Unreleased]: https://github.com/smitt14ua/zeus/compare/v0.8.0...HEAD
+[0.8.0]: https://github.com/smitt14ua/zeus/compare/v0.7.2...v0.8.0
 [0.7.2]: https://github.com/smitt14ua/zeus/compare/v0.7.1...v0.7.2
 [0.7.1]: https://github.com/smitt14ua/zeus/compare/v0.7.0...v0.7.1
 [0.7.0]: https://github.com/smitt14ua/zeus/compare/v0.6.4...v0.7.0
