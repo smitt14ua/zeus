@@ -107,7 +107,7 @@ The server **must** reject the upgrade with `401 Unauthorized` if the token is
 missing or wrong. After upgrade, no further authentication is required.
 
 The token is a shared secret configured identically on the server and in the
-agent's `--token` flag.
+agent (`--token-file`, the `ZEUS_TOKEN` environment variable, or `--token`).
 
 ---
 
@@ -162,14 +162,33 @@ sequenceDiagram
     A->>S: hello
 ```
 
-The agent **always reconnects** after a disconnect. The reconnect delay is
-configurable (default 5 s). The server should handle reconnects gracefully:
+The agent **always reconnects** after a disconnect. The first reconnect delay is
+`--reconnect` (default 5 s); it doubles after each failed attempt up to
+`--reconnect-max` (default 60 s), with random jitter (each wait is between half
+and all of the current delay), and starts over once a connection has lasted a
+minute. The server should handle reconnects gracefully:
 when an agent with the same name reconnects, update its state rather than
 treating it as a new agent.
 
 The heartbeat goroutine is scoped to each individual connection. When the
 WebSocket read loop exits (server gone, network drop, or agent self-restart),
-the heartbeat stops immediately and the reconnect loop fires without delay.
+the agent closes the socket, the heartbeat stops, and the reconnect loop starts.
+
+### Dead-connection detection
+
+The agent sends a WebSocket **ping control frame** every 20 s. Any message or
+pong from the server extends a 60 s read deadline; if it expires, the agent
+drops the connection and reconnects. Every write has a 10 s deadline; a write
+that fails or times out also drops the connection. **The server must answer
+WebSocket pings with pongs** (every standard WebSocket library does this
+automatically) or keep sending messages; a server that does neither is
+disconnected after 60 s. These are protocol-level frames, unrelated to the
+JSON `ping`/`pong` messages below.
+
+Stream lines and the `result` of a command that is still running when its
+connection drops are sent on the next connection (or lost if there is none at
+that moment), so a `result` may arrive on a different connection than its
+`command`. Match results by `id`, not by connection.
 
 The agent also reconnects after a successful self-update — see [`update`](#update).
 
@@ -506,7 +525,7 @@ Self-update the zeus binary to the latest release.
 | Already up to date | `"Already up to date (X)."` | `success: true` | Nothing — agent keeps running |
 | Error (network, GitHub) | error description | `success: false` | Nothing — agent keeps running |
 
-When an update is applied the agent: sends all stream lines, sends `result` with `success: true`, then spawns a new process from the updated binary using the original startup arguments and exits. The panel should expect a brief disconnect followed by a reconnect carrying the new `zeus_version` in the next `hello`.
+When an update is applied the agent: sends all stream lines, sends `result` with `success: true`, then spawns a new process from the updated binary using the original startup arguments and exits. A **supervised** agent (`--supervised` or `ZEUS_SUPERVISED=1`) instead exits with code `75` without starting a new process, and its supervisor (systemd, a scheduled task, a service wrapper) is expected to start it again. The panel should expect a brief disconnect followed by a reconnect carrying the new `zeus_version` in the next `hello`.
 
 **No restart occurs if the agent is already on the latest version.**
 

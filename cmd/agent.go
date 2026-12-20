@@ -17,25 +17,43 @@ import (
 var agentCmd = &cobra.Command{
 	Use:   "agent",
 	Short: "Run zeus as a remote-controlled agent connected to a web panel",
-	Example: "  zeus agent --url wss://panel.example.com/ws/agent --token abc123\n" +
-		"  zeus agent --url wss://panel.example.com/ws/agent --token abc123 --name server-A",
+	Long: `Run zeus as a remote-controlled agent connected to a web panel.
+
+The token can be given with --token, read from a file with --token-file, or
+taken from the ZEUS_TOKEN environment variable (in that order of precedence).
+Prefer --token-file or ZEUS_TOKEN: a --token value is visible to other users
+in the process list.
+
+With --supervised (or ZEUS_SUPERVISED=1), a successful self-update makes the
+agent exit with code 75 instead of starting a new copy of itself, so that a
+supervisor (systemd, a scheduled task, a service wrapper) restarts it.`,
+	Example: "  zeus agent --url wss://panel.example.com/ws/agent --token-file /etc/zeus/token\n" +
+		"  ZEUS_TOKEN=abc123 zeus agent --url wss://panel.example.com/ws/agent --name server-A\n" +
+		"  zeus agent --url wss://panel.example.com/ws/agent --token abc123",
 	Args: cobra.NoArgs,
 	Run:  runAgent,
 }
 
 func runAgent(cmd *cobra.Command, args []string) {
 	url, _ := cmd.Flags().GetString("url")
-	token, _ := cmd.Flags().GetString("token")
+	tokenFlag, _ := cmd.Flags().GetString("token")
+	tokenFile, _ := cmd.Flags().GetString("token-file")
+	supervised, _ := cmd.Flags().GetBool("supervised")
 	name, _ := cmd.Flags().GetString("name")
 	heartbeat, _ := cmd.Flags().GetDuration("heartbeat")
 	reconnect, _ := cmd.Flags().GetDuration("reconnect")
+	reconnectMax, _ := cmd.Flags().GetDuration("reconnect-max")
 	allowRaw, _ := cmd.Flags().GetString("allow")
 
 	if url == "" {
 		fatalf("--url is required")
 	}
-	if token == "" {
-		fatalf("--token is required")
+	token, err := resolveAgentToken(tokenFlag, tokenFile, os.Getenv)
+	if err != nil {
+		fatal(err)
+	}
+	if !cmd.Flags().Changed("supervised") {
+		supervised = envTrue(os.Getenv("ZEUS_SUPERVISED"))
 	}
 	if name == "" {
 		h, err := os.Hostname()
@@ -65,6 +83,8 @@ func runAgent(cmd *cobra.Command, args []string) {
 		Version:           version,
 		HeartbeatInterval: heartbeat,
 		ReconnectDelay:    reconnect,
+		MaxReconnectDelay: reconnectMax,
+		Supervised:        supervised,
 		Executor:          exec,
 		AllowedScopes:     allowedScopes,
 	}
@@ -72,6 +92,41 @@ func runAgent(cmd *cobra.Command, args []string) {
 	if err := client.Run(cmd.Context()); err != nil && err != context.Canceled {
 		fatal(err)
 	}
+}
+
+// resolveAgentToken picks the panel token: --token, else the contents of
+// --token-file (surrounding whitespace trimmed), else $ZEUS_TOKEN.
+func resolveAgentToken(flagToken, tokenFile string, getenv func(string) string) (string, error) {
+	if flagToken != "" && tokenFile != "" {
+		return "", fmt.Errorf("--token and --token-file are mutually exclusive")
+	}
+	if flagToken != "" {
+		return flagToken, nil
+	}
+	if tokenFile != "" {
+		data, err := os.ReadFile(tokenFile)
+		if err != nil {
+			return "", fmt.Errorf("reading --token-file: %w", err)
+		}
+		token := strings.TrimSpace(string(data))
+		if token == "" {
+			return "", fmt.Errorf("--token-file %s is empty", tokenFile)
+		}
+		return token, nil
+	}
+	if token := strings.TrimSpace(getenv("ZEUS_TOKEN")); token != "" {
+		return token, nil
+	}
+	return "", fmt.Errorf("a token is required: set --token-file, ZEUS_TOKEN or --token")
+}
+
+// envTrue reports whether an environment value means "on" (1, true, yes, on).
+func envTrue(v string) bool {
+	switch strings.ToLower(strings.TrimSpace(v)) {
+	case "1", "true", "yes", "on":
+		return true
+	}
+	return false
 }
 
 // buildExecutor registers all supported remote commands.
@@ -148,10 +203,13 @@ func buildExecutor() *agent.Executor {
 func init() {
 	rootCmd.AddCommand(agentCmd)
 	agentCmd.Flags().String("url", "", "WebSocket URL of the web panel (required)")
-	agentCmd.Flags().String("token", "", "shared secret token (required)")
+	agentCmd.Flags().String("token", "", "shared secret token (visible in the process list; prefer --token-file or $ZEUS_TOKEN)")
+	agentCmd.Flags().String("token-file", "", "read the shared secret token from this file")
+	agentCmd.Flags().Bool("supervised", false, "after a self-update, exit with code 75 for a supervisor to restart the agent (also $ZEUS_SUPERVISED=1)")
 	agentCmd.Flags().String("name", "", "agent name shown in the panel (default: hostname)")
 	agentCmd.Flags().Duration("heartbeat", 1*time.Second, "heartbeat interval")
-	agentCmd.Flags().Duration("reconnect", 5*time.Second, "reconnect delay on disconnect")
+	agentCmd.Flags().Duration("reconnect", 5*time.Second, "first reconnect delay; doubles after each failed attempt")
+	agentCmd.Flags().Duration("reconnect-max", agent.DefaultMaxReconnectDelay, "maximum reconnect delay")
 	agentCmd.Flags().String("allow", "", `comma-separated scopes this agent accepts (default: all)
   Scopes: view, control, manage, update, system, all
     view    — profile.list, profile.info

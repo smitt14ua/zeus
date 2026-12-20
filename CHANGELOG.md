@@ -7,6 +7,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **`zeus agent --token-file` and `ZEUS_TOKEN`** — the panel token can be read from a file or the environment instead of the command line, where it was visible to other users in the process list. `--token` keeps working; giving both `--token` and `--token-file` is an error.
+- **`zeus agent --supervised` / `ZEUS_SUPERVISED=1`** — after a successful self-update the agent exits with code `75` instead of spawning a new copy of itself, so a supervisor that restarts it never ends up with two agents.
+- **`zeus agent --reconnect-max`** — cap for the reconnect backoff (default `1m`).
+
+### Fixed
+
+- **Agent no longer turns into a zombie after network trouble** — when a write hung on a dead connection, the agent waited forever for its heartbeat goroutine before closing the socket, staying alive but never reconnecting. The socket is now closed first, every write has a 10 s deadline, and a failed write drops the connection.
+- **Half-open connections are detected** — the agent sends WebSocket pings every 20 s and reconnects when nothing (message or pong) arrives for 60 s, even if the panel never sends anything.
+- **Command output after a reconnect** — stream lines and the result of a command that outlives its connection are sent on the current connection instead of the closed one.
+- **Agent stops promptly on Ctrl+C / cancellation** instead of waiting for the next message from the panel.
+- The agent name is now URL-escaped in the connection URL.
+
+### Changed
+
+- **Reconnect uses exponential backoff with jitter** — `--reconnect` is now the first delay; it doubles after each failed attempt up to `--reconnect-max`, and resets after a connection has lasted a minute.
+
 ## [0.7.2] - 2026-09-24
 
 ### Changed

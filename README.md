@@ -118,21 +118,24 @@ These are aliases for their `zeus profile ...` equivalents.
 Connect ZEUS to a remote web panel server over an outbound WebSocket (WSS) connection. The panel can then list profiles, start/stop servers, stream output, and pull missions without opening inbound ports on the Arma 3 machine.
 
 ```bash
-zeus agent --url wss://panel.example.com/ws/agent --token my-secret
-zeus agent --url wss://panel.example.com/ws/agent --token my-secret --name server-A
-zeus agent --url wss://panel.example.com/ws/agent --token my-secret --allow view,control
+zeus agent --url wss://panel.example.com/ws/agent --token-file /etc/zeus/token
+ZEUS_TOKEN=my-secret zeus agent --url wss://panel.example.com/ws/agent --name server-A
+zeus agent --url wss://panel.example.com/ws/agent --token-file /etc/zeus/token --allow view,control
 ```
 
 | Flag | Description |
 |------|-------------|
 | `--url` | WebSocket URL of the web panel (required) |
-| `--token` | Shared secret token (required) |
+| `--token-file` | Read the shared secret token from this file (surrounding whitespace is trimmed) |
+| `--token` | Shared secret token. Visible to other users in the process list: prefer `--token-file` or the `ZEUS_TOKEN` environment variable. One of the three is required; `--token` wins over `--token-file`, which wins over `ZEUS_TOKEN` |
 | `--name` | Agent name shown in the panel (default: hostname) |
 | `--heartbeat` | Heartbeat interval (default `1s`) |
-| `--reconnect` | Reconnect delay after disconnect (default `5s`) |
+| `--reconnect` | First reconnect delay after a disconnect (default `5s`); doubles after each failed attempt, with jitter |
+| `--reconnect-max` | Maximum reconnect delay (default `1m`) |
+| `--supervised` | After a successful self-update, exit with code `75` instead of starting a new copy, so a supervisor restarts the agent. Also enabled by `ZEUS_SUPERVISED=1` |
 | `--allow` | Comma-separated scope allowlist: `view`, `control`, `manage`, `update`, `system`, `all` (default: all). `system` (host reboot) is opt-in: not covered by `all`, must be named explicitly, e.g. `--allow all,system` |
 
-The agent reconnects automatically on disconnect. See [`docs/agent-protocol.md`](docs/agent-protocol.md) for the full protocol specification and server implementation guide.
+The agent reconnects automatically on disconnect. It pings the panel at the WebSocket level and treats a connection on which nothing (not even a pong) arrives for 60 s, or on which a write stalls for 10 s, as dead and reconnects. See [`docs/agent-protocol.md`](docs/agent-protocol.md) for the full protocol specification and server implementation guide.
 
 ---
 

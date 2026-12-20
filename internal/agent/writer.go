@@ -2,9 +2,6 @@ package agent
 
 import (
 	"bytes"
-	"sync"
-
-	"github.com/gorilla/websocket"
 
 	"github.com/smitt14ua/zeus/internal/protocol"
 )
@@ -13,8 +10,7 @@ import (
 // sends each complete line as a TypeStream WebSocket message tagged with the
 // originating command ID. Partial lines are flushed by Close.
 type streamWriter struct {
-	conn *websocket.Conn
-	mu   *sync.Mutex // shared with Client; serialises all WebSocket writes
+	send func([]byte) error // writes one message; Client.writeData in the agent
 	id   string
 	fd   string
 	buf  bytes.Buffer
@@ -52,7 +48,5 @@ func (w *streamWriter) sendLine(line string) error {
 	if err != nil {
 		return err
 	}
-	w.mu.Lock()
-	defer w.mu.Unlock()
-	return w.conn.WriteMessage(websocket.TextMessage, msg)
+	return w.send(msg)
 }

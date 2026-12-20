@@ -48,6 +48,16 @@ func wsConnPair(t *testing.T) (*websocket.Conn, <-chan []byte) {
 	return client, ch
 }
 
+// connSender returns a streamWriter send func that writes to conn.
+func connSender(conn *websocket.Conn) func([]byte) error {
+	var mu sync.Mutex
+	return func(data []byte) error {
+		mu.Lock()
+		defer mu.Unlock()
+		return conn.WriteMessage(websocket.TextMessage, data)
+	}
+}
+
 func decodeStream(t *testing.T, data []byte) protocol.Stream {
 	t.Helper()
 	var env protocol.Envelope
@@ -66,8 +76,7 @@ func decodeStream(t *testing.T, data []byte) protocol.Stream {
 
 func TestStreamWriter_CompleteLines(t *testing.T) {
 	conn, msgs := wsConnPair(t)
-	mu := &sync.Mutex{}
-	w := &streamWriter{conn: conn, mu: mu, id: "cmd-1", fd: protocol.FDStdout}
+	w := &streamWriter{send: connSender(conn), id: "cmd-1", fd: protocol.FDStdout}
 
 	n, err := w.Write([]byte("line one\nline two\n"))
 	if err != nil {
@@ -93,8 +102,7 @@ func TestStreamWriter_CompleteLines(t *testing.T) {
 
 func TestStreamWriter_MultipleWritesSameLine(t *testing.T) {
 	conn, msgs := wsConnPair(t)
-	mu := &sync.Mutex{}
-	w := &streamWriter{conn: conn, mu: mu, id: "cmd-2", fd: protocol.FDStdout}
+	w := &streamWriter{send: connSender(conn), id: "cmd-2", fd: protocol.FDStdout}
 
 	w.Write([]byte("par"))
 	w.Write([]byte("tial"))
@@ -115,8 +123,7 @@ func TestStreamWriter_MultipleWritesSameLine(t *testing.T) {
 
 func TestStreamWriter_FlushPartialOnClose(t *testing.T) {
 	conn, msgs := wsConnPair(t)
-	mu := &sync.Mutex{}
-	w := &streamWriter{conn: conn, mu: mu, id: "cmd-3", fd: protocol.FDStderr}
+	w := &streamWriter{send: connSender(conn), id: "cmd-3", fd: protocol.FDStderr}
 
 	w.Write([]byte("no newline here"))
 
@@ -141,8 +148,7 @@ func TestStreamWriter_FlushPartialOnClose(t *testing.T) {
 
 func TestStreamWriter_CloseEmptyBuffer(t *testing.T) {
 	conn, msgs := wsConnPair(t)
-	mu := &sync.Mutex{}
-	w := &streamWriter{conn: conn, mu: mu, id: "cmd-4", fd: protocol.FDStdout}
+	w := &streamWriter{send: connSender(conn), id: "cmd-4", fd: protocol.FDStdout}
 
 	if err := w.Close(); err != nil {
 		t.Fatalf("Close on empty buffer: %v", err)
@@ -156,8 +162,7 @@ func TestStreamWriter_CloseEmptyBuffer(t *testing.T) {
 
 func TestStreamWriter_IDAndFDPropagated(t *testing.T) {
 	conn, msgs := wsConnPair(t)
-	mu := &sync.Mutex{}
-	w := &streamWriter{conn: conn, mu: mu, id: "my-id", fd: protocol.FDStderr}
+	w := &streamWriter{send: connSender(conn), id: "my-id", fd: protocol.FDStderr}
 
 	w.Write([]byte("hello\n"))
 
